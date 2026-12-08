@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { clientAsUser, getSupabaseAdmin } from '../lib/supabase.js';
 import { requireAuth } from '../middleware/auth.js';
 import { generateDocument } from '../services/generator.js';
+import { paymentsEnabled } from '../lib/payments.js';
 
 const router = Router();
 
@@ -58,6 +59,9 @@ router.post('/:id/generate', requireAuth, async (req, res) => {
 
   if (error || !job) return res.status(404).json({ error: 'Job not found' });
   if (!canSeeJob(req.user, job)) return res.status(403).json({ error: 'Not your document' });
+  if (paymentsEnabled() && job.payment_status !== 'PAID') {
+    return res.status(402).json({ error: 'Payment required before generation', paymentStatus: job.payment_status });
+  }
   if (job.status === 'COMPLETED') return res.json({ job }); // idempotent
   if (!['PENDING', 'FAILED'].includes(job.status)) {
     return res.status(409).json({ error: `Job is ${job.status}` });

@@ -1,0 +1,14 @@
+/home/botplus/Desktop/task/rust-pdf/target/debug/build/thiserror/e1769c134f865f33/out/thiserror-e1769c134f865f33.d: /home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /home/botplus/Desktop/task/rust-pdf/target/debug/build/thiserror/30b9abc8bbb93540/out/private.rs
+
+/home/botplus/Desktop/task/rust-pdf/target/debug/build/thiserror/e1769c134f865f33/out/libthiserror-e1769c134f865f33.rlib: /home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /home/botplus/Desktop/task/rust-pdf/target/debug/build/thiserror/30b9abc8bbb93540/out/private.rs
+
+/home/botplus/Desktop/task/rust-pdf/target/debug/build/thiserror/e1769c134f865f33/out/libthiserror-e1769c134f865f33.rmeta: /home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /home/botplus/Desktop/task/rust-pdf/target/debug/build/thiserror/30b9abc8bbb93540/out/private.rs
+
+/home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs:
+/home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs:
+/home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs:
+/home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs:
+/home/botplus/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs:
+/home/botplus/Desktop/task/rust-pdf/target/debug/build/thiserror/30b9abc8bbb93540/out/private.rs:
+
+# env-dep:OUT_DIR=/home/botplus/Desktop/task/rust-pdf/target/debug/build/thiserror/30b9abc8bbb93540/out

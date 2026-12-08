@@ -3,11 +3,47 @@ import jpeg from 'jpeg-js';
 import zlib from 'node:zlib';
 
 // ---------------------------------------------------------------------------
-// MOCK generator. Produces real, openable files for all four formats so the
-// full pipeline (storage, download) is verifiable without the Rust service.
-// When the Rust service lands, replace generateDocument() internals with an
-// HTTP call to it — the interface stays the same.
+// Document generator. generateDocument() tries the Rust pdf-service first
+// (set RUST_SERVICE_URL) and falls back to the mock implementations below,
+// which produce real, openable files for all four formats.
 // ---------------------------------------------------------------------------
+
+const RUST_URL = process.env.RUST_SERVICE_URL; // e.g. http://localhost:8080 — empty = mock only
+
+// ---------------------------------------------------------------------------
+// Primary path: the Rust pdf-service. Falls back to the mock generator below
+// when the service is unreachable or errors, so dev never blocks on it.
+// ---------------------------------------------------------------------------
+async function generateViaRust({ template, payload, format }) {
+  const res = await fetch(`${RUST_URL}/generate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ template, payload, format }),
+  });
+  if (!res.ok) {
+    throw new Error(`rust service responded ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  }
+  const contentType = res.headers.get('content-type') ?? 'application/octet-stream';
+  const buffer = Buffer.from(await res.arrayBuffer());
+  const ext = {
+    'application/pdf': 'pdf',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+  }[contentType] ?? 'bin';
+  return { buffer, contentType, ext };
+}
+
+export async function generateDocument(input) {
+  if (RUST_URL) {
+    try {
+      return await generateViaRust(input);
+    } catch (err) {
+      console.warn(`[generator] rust service unavailable (${err.message}) — using mock fallback`);
+    }
+  }
+  return mockGenerateDocument(input);
+}
 
 function buildLines(template, payload, format) {
   const lines = [
@@ -22,7 +58,7 @@ function buildLines(template, payload, format) {
   return lines;
 }
 
-export async function generateDocument({ template, payload, format }) {
+export async function mockGenerateDocument({ template, payload, format }) {
   const lines = buildLines(template, payload, format);
   switch (format) {
     case 'PDF':

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getSupabaseAdmin } from '../lib/supabase.js';
+import { clientAsUser, getSupabaseAdmin } from '../lib/supabase.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 
 const router = Router();
@@ -64,6 +64,53 @@ router.post('/payouts/:id/decide', async (req, res) => {
     return res.status(409).json({ error: 'Payout was just decided by someone else — refresh' });
   }
   res.json({ payout: data });
+});
+
+// ---------------------------------------------------------------------------
+// Vendor management
+// ---------------------------------------------------------------------------
+
+router.get('/vendors', async (req, res) => {
+  const { data, error } = await getSupabaseAdmin()
+    .from('profiles')
+    .select('id, email, full_name, vendor_profiles(business_name, wallet_balance, commission_type, commission_rate)')
+    .eq('role', 'VENDOR')
+    .order('email');
+
+  if (error) return res.status(400).json({ error: error.message });
+  res.json({ vendors: data });
+});
+
+router.put('/vendors/:id/commission', async (req, res) => {
+  const { commission_type, commission_rate } = req.body ?? {};
+  if (!['PERCENTAGE', 'FLAT'].includes(commission_type)) {
+    return res.status(400).json({ error: 'commission_type must be PERCENTAGE or FLAT' });
+  }
+  const rate = Number(commission_rate);
+  if (!Number.isFinite(rate) || rate < 0) {
+    return res.status(400).json({ error: 'commission_rate must be a non-negative number' });
+  }
+
+  const { data, error } = await getSupabaseAdmin()
+    .from('vendor_profiles')
+    .update({ commission_type, commission_rate: rate })
+    .eq('user_id', req.params.id)
+    .select()
+    .single();
+
+  if (error) return res.status(400).json({ error: error.message });
+  res.json({ vendor_profile: data });
+});
+
+// ---------------------------------------------------------------------------
+// Platform stats (Postgres function guarded by jwt_role — called as the admin)
+// ---------------------------------------------------------------------------
+
+router.get('/stats', async (req, res) => {
+  const { data, error } = await clientAsUser(req.accessToken).rpc('admin_stats');
+  if (error) return res.status(400).json({ error: error.message });
+  if (!data) return res.status(403).json({ error: 'Stats are admin-only' });
+  res.json({ stats: data });
 });
 
 export default router;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { supabase } from '../../supabaseClient';
 import { apiFetch } from '../../lib/api';
 
 const fmt = (n) => `₹${Number(n).toFixed(2)}`;
@@ -22,6 +23,20 @@ export default function AdminDashboard() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
+  // Stats
+  const [stats, setStats] = useState(null);
+
+  // Pricing editor
+  const [pricing, setPricing] = useState([]);
+  const [priceDrafts, setPriceDrafts] = useState({});
+  const [priceBusyId, setPriceBusyId] = useState(null);
+
+  // Vendor management
+  const [vendors, setVendors] = useState([]);
+  const [commDrafts, setCommDrafts] = useState({});
+  const [vendorBusyId, setVendorBusyId] = useState(null);
+
+  // ---------------- payouts ----------------
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -58,11 +73,104 @@ export default function AdminDashboard() {
     }
   };
 
+  // ---------------- stats / pricing / vendors ----------------
+  const loadStats = useCallback(() => {
+    apiFetch('/api/admin/stats')
+      .then(({ stats: s }) => setStats(s))
+      .catch((err) => setError(err.message));
+  }, []);
+
+  const loadPricing = useCallback(() => {
+    supabase
+      .from('pricing_rules')
+      .select('*')
+      .order('format')
+      .then(({ data }) => setPricing(data ?? []));
+  }, []);
+
+  const loadVendors = useCallback(() => {
+    apiFetch('/api/admin/vendors')
+      .then(({ vendors: list }) => {
+        setVendors(list);
+        const drafts = {};
+        for (const v of list) {
+          drafts[v.id] = {
+            commission_type: v.vendor_profiles?.commission_type ?? 'PERCENTAGE',
+            commission_rate: v.vendor_profiles?.commission_rate ?? 0,
+          };
+        }
+        setCommDrafts(drafts);
+      })
+      .catch((err) => setError(err.message));
+  }, []);
+
+  useEffect(() => {
+    loadStats();
+    loadPricing();
+    loadVendors();
+  }, [loadStats, loadPricing, loadVendors]);
+
+  const savePrice = async (rule) => {
+    setError('');
+    setNotice('');
+    setPriceBusyId(rule.id);
+    try {
+      const value = Number(priceDrafts[rule.id]);
+      if (!Number.isFinite(value) || value < 0) throw new Error('Price must be a non-negative number');
+      const { error: upErr } = await supabase
+        .from('pricing_rules')
+        .update({ base_price: value })
+        .eq('id', rule.id);
+      if (upErr) throw new Error(upErr.message);
+      setNotice(`${rule.format} price updated to ₹${value}.`);
+      loadPricing();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setPriceBusyId(null);
+    }
+  };
+
+  const saveCommission = async (vendorId) => {
+    setError('');
+    setNotice('');
+    setVendorBusyId(vendorId);
+    try {
+      const draft = commDrafts[vendorId];
+      await apiFetch(`/api/admin/vendors/${vendorId}/commission`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          commission_type: draft.commission_type,
+          commission_rate: Number(draft.commission_rate),
+        }),
+      });
+      setNotice('Commission updated — applies to the next job the vendor generates.');
+      loadVendors();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setVendorBusyId(null);
+    }
+  };
+
   const pending = payouts.filter((p) => p.status === 'REQUESTED');
   const pendingTotal = pending.reduce((sum, p) => sum + Number(p.amount), 0);
 
+  const statCards = stats
+    ? [
+        { label: 'Revenue (paid)', value: fmt(stats.revenue) },
+        { label: 'Completed jobs', value: stats.completed_jobs },
+        { label: 'Failed jobs', value: stats.failed_jobs },
+        { label: 'Commission earned by vendors', value: fmt(stats.commission_earned) },
+        { label: 'Payouts paid', value: fmt(stats.payouts_paid) },
+        { label: 'Funds held (payouts)', value: fmt(stats.payouts_held) },
+        { label: 'Customers', value: stats.customers },
+        { label: 'Vendors', value: stats.vendors },
+      ]
+    : [];
+
   return (
-    <div className="max-w-5xl mx-auto mt-10 p-6">
+    <div className="max-w-6xl mx-auto mt-10 p-6">
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-2xl font-bold">Admin Dashboard</h1>
         <button onClick={signOut} className="text-sm text-red-600 underline">Sign out</button>
@@ -72,7 +180,19 @@ export default function AdminDashboard() {
       {error && <p className="text-red-600 text-sm mt-3">{error}</p>}
       {notice && <p className="text-green-700 text-sm mt-3">{notice}</p>}
 
-      <div className="flex flex-wrap items-center gap-2 mt-6">
+      {/* Stats */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6">
+        {statCards.map((card) => (
+          <div key={card.label} className="p-3 border rounded bg-gray-50">
+            <div className="text-xs text-gray-500 uppercase">{card.label}</div>
+            <div className="text-xl font-bold">{card.value}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Payouts */}
+      <h2 className="font-semibold mt-10">Payout requests</h2>
+      <div className="flex flex-wrap items-center gap-2 mt-3">
         {FILTERS.map((f) => (
           <button
             key={f}
@@ -167,7 +287,119 @@ export default function AdminDashboard() {
         </table>
       )}
 
-      {/* TODO: revenue stats, vendor management (commission rates), pricing editor */}
+      {/* Pricing editor */}
+      <h2 className="font-semibold mt-10">Pricing</h2>
+      <table className="w-full text-sm mt-4 border rounded max-w-2xl">
+        <thead>
+          <tr className="text-left border-b bg-gray-50">
+            <th className="p-2">Format</th>
+            <th className="p-2">Currency</th>
+            <th className="p-2">Base price</th>
+            <th className="p-2"></th>
+          </tr>
+        </thead>
+        <tbody>
+          {pricing.map((rule) => (
+            <tr key={rule.id} className="border-b">
+              <td className="p-2 font-medium">{rule.format}</td>
+              <td className="p-2">{rule.currency}</td>
+              <td className="p-2">
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={priceDrafts[rule.id] ?? rule.base_price}
+                  onChange={(e) => setPriceDrafts((d) => ({ ...d, [rule.id]: e.target.value }))}
+                  className="w-28 p-1 border rounded"
+                />
+              </td>
+              <td className="p-2">
+                <button
+                  onClick={() => savePrice(rule)}
+                  disabled={priceBusyId === rule.id}
+                  className="px-3 py-1 rounded text-xs font-medium bg-blue-600 text-white disabled:opacity-50"
+                >
+                  {priceBusyId === rule.id ? 'Saving…' : 'Save'}
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="text-xs text-gray-500 mt-2">New prices apply to jobs created after saving.</p>
+
+      {/* Vendor management */}
+      <h2 className="font-semibold mt-10">Vendors</h2>
+      {vendors.length === 0 ? (
+        <p className="text-gray-500 text-sm mt-4">No vendors yet.</p>
+      ) : (
+        <table className="w-full text-sm mt-4 border rounded">
+          <thead>
+            <tr className="text-left border-b bg-gray-50">
+              <th className="p-2">Vendor</th>
+              <th className="p-2">Business</th>
+              <th className="p-2">Wallet</th>
+              <th className="p-2">Commission type</th>
+              <th className="p-2">Rate</th>
+              <th className="p-2"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {vendors.map((v) => {
+              const draft = commDrafts[v.id] ?? {};
+              const dirty =
+                draft.commission_type !== v.vendor_profiles?.commission_type ||
+                Number(draft.commission_rate) !== Number(v.vendor_profiles?.commission_rate);
+              return (
+                <tr key={v.id} className="border-b">
+                  <td className="p-2">
+                    {v.email}
+                    {v.full_name && <div className="text-xs text-gray-500">{v.full_name}</div>}
+                  </td>
+                  <td className="p-2">{v.vendor_profiles?.business_name ?? '—'}</td>
+                  <td className="p-2">{fmt(v.vendor_profiles?.wallet_balance ?? 0)}</td>
+                  <td className="p-2">
+                    <select
+                      value={draft.commission_type ?? 'PERCENTAGE'}
+                      onChange={(e) =>
+                        setCommDrafts((d) => ({ ...d, [v.id]: { ...draft, commission_type: e.target.value } }))
+                      }
+                      className="p-1 border rounded bg-white"
+                    >
+                      <option value="PERCENTAGE">Percentage</option>
+                      <option value="FLAT">Flat</option>
+                    </select>
+                  </td>
+                  <td className="p-2">
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={draft.commission_rate ?? 0}
+                      onChange={(e) =>
+                        setCommDrafts((d) => ({ ...d, [v.id]: { ...draft, commission_rate: e.target.value } }))
+                      }
+                      className="w-24 p-1 border rounded"
+                    />
+                  </td>
+                  <td className="p-2">
+                    <button
+                      onClick={() => saveCommission(v.id)}
+                      disabled={vendorBusyId === v.id || !dirty}
+                      className="px-3 py-1 rounded text-xs font-medium bg-blue-600 text-white disabled:opacity-50"
+                    >
+                      {vendorBusyId === v.id ? 'Saving…' : 'Save'}
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      <p className="text-xs text-gray-500 mt-2">
+        Flat rate = fixed ₹ per generated job (capped at the job's price). Percentage = % of the charged amount.
+      </p>
     </div>
   );
 }

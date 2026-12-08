@@ -29,9 +29,11 @@ React app (Vite)  ──►  Node/Express API  ──►  Supabase (Postgres + R
 frontend/              backend/                 drbnuffyunttpmvwcyoq.supabase.co
                              │
                              ▼
-                     Rust PDF service  ← PLANNED. A mock generator
-                     (separate server)    currently produces real files;
-                                          the module swaps for an HTTP call later.
+                     Rust pdf-service (rust-pdf/)  ← REAL. Renders PDF via printpdf,
+                     :8080  /generate              DOCX via docx-rs, PNG/JPEG via
+                                                   tiny-skia. Backend tries Rust first,
+                                                   falls back to the mock generator
+                                                   when RUST_SERVICE_URL is unset.
 ```
 
 Design rule: **the frontend writes *requests*; the database computes *money*.**
@@ -52,13 +54,18 @@ with them. Job status updates and storage operations go through the backend
 ├── backend/             # Node 22 + Express 4
 │   └── src/
 │       ├── lib/supabase.js              # supabaseAnon, getSupabaseAdmin(), clientAsUser()
+│       ├── lib/payments.js              # Razorpay order creation + signature verification
 │       ├── middleware/auth.js           # requireAuth, requireRole
-│       ├── services/generator.js        # MOCK generator (real PDF/DOCX/PNG/JPEG)
-│       └── routes/                      # jobs, vendor, admin
+│       ├── services/generator.js        # Rust-first generator, mock fallback (PDF/DOCX/PNG/JPEG)
+│       └── routes/                      # jobs, vendor, admin, payments
+├── rust-pdf/            # Rust microservice: axum + printpdf + docx-rs + tiny-skia
+│   ├── Cargo.toml
+│   └── src/main.rs                      # POST /generate -> file bytes
 └── supabase/migrations/
     ├── 0001_init.sql                    # schema + triggers + RLS + JWT hook
     ├── 0002_security_and_write_policies.sql
-    └── 0003_seed_templates.sql          # 'invoice' template
+    ├── 0003_seed_templates.sql          # 'invoice' template
+    └── 0004_payments_and_stats.sql      # payment columns + admin_stats()
 ```
 
 ## Database highlights
@@ -102,6 +109,16 @@ All endpoints except `/api/health` require `Authorization: Bearer <supabase-jwt>
 | `GET /api/vendor/payouts` | VENDOR | own payout history |
 | `GET /api/admin/payouts?status=REQUESTED` | ADMIN | payout queue with vendor identity |
 | `POST /api/admin/payouts/:id/decide` | ADMIN | `{"decision": "APPROVED" \| "PAID" \| "REJECTED", "admin_notes"}` |
+| `GET /api/admin/vendors` | ADMIN | all vendors with wallet + commission config |
+| `PUT /api/admin/vendors/:id/commission` | ADMIN | set `{"commission_type": "PERCENTAGE" \| "FLAT", "commission_rate"}` |
+| `GET /api/admin/stats` | ADMIN | platform aggregates (revenue, jobs, payouts, users) |
+| `POST /api/payments/razorpay/order` | owner/vendor/admin | create (or reuse) a Razorpay order for a job |
+| `POST /api/payments/razorpay/verify` | owner/vendor/admin | verify checkout signature → mark job `PAID` |
+
+Generation requires `payment_status = 'PAID'` when Razorpay keys are configured
+(HTTP `402` otherwise); without keys the platform stays in mock mode (auto-PAID).
+Security: `helmet` headers, global rate limit (180/min), tighter limits on job and
+payment writes (30/min, 20/min), CORS locked via `CORS_ORIGIN` in production.
 
 Errors: `401` missing/invalid token · `403` wrong role · `404` missing row ·
 `409` wrong state (e.g., decide a decided payout, download an unfinished job).
@@ -134,13 +151,32 @@ npm run dev                # http://localhost:5173
 
 ```bash
 cd backend
-cp .env.example .env       # fill SUPABASE_URL + SUPABASE_ANON_KEY (+ SUPABASE_SERVICE_ROLE_KEY
-                           # for job generation / storage / admin endpoints)
+cp .env.example .env       # fill SUPABASE_URL + SUPABASE_ANON_KEY + SUPABASE_SERVICE_ROLE_KEY;
+                           # optional: RUST_SERVICE_URL, RAZORPAY_KEY_ID/SECRET, CORS_ORIGIN
 npm install
 npm run dev                # http://localhost:4000
 ```
 
-**Never** put the service-role key in the frontend — it bypasses all RLS.
+**Never** put the service-role or Razorpay secret keys in the frontend.
+
+### 4. Rust pdf-service (optional but recommended)
+
+```bash
+cd rust-pdf
+cargo build                # first build takes a few minutes
+cargo run                  # listens on :8080
+```
+
+With `RUST_SERVICE_URL=http://localhost:8080` in `backend/.env`, generation is served
+by Rust; if it's down, the backend logs a warning and falls back to the mock generator.
+
+### 5. Razorpay (optional — real customer payments)
+
+1. Get key id + secret from dashboard.razorpay.com.
+2. Put them in `backend/.env` (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`).
+3. From now on, new jobs are created `PENDING` and the UI shows **"Pay ₹X & Generate"**
+   (Razorpay Checkout) instead of generating directly. Generation is blocked (402)
+   until the signature verifies. Without keys, everything stays in mock mode.
 
 ## Testing with Postman
 
@@ -177,18 +213,21 @@ SELECT entry_type, amount, balance_after FROM vendor_ledger ORDER BY created_at;
 ## Status & roadmap
 
 **Done**
-- [x] Database schema, RLS, triggers, JWT role hook (migrations 0001–0003)
+- [x] Database schema, RLS, triggers, JWT role hook (migrations 0001–0004)
 - [x] Auth end-to-end: signup/login, role routing to `/admin` | `/vendor` | `/customer`
-- [x] Backend: identity middleware, job pipeline (create → generate → download) with
-      mock generator producing real PDF/DOCX/PNG/JPEG
-- [x] Backend: vendor wallet/ledger/payouts + admin payout decisions
-- [x] Frontend wiring: customer job form + downloads, vendor wallet/ledger/payout UI
-      with generate-on-behalf-of-customer, admin payout queue (approve/pay/reject)
+- [x] Backend: identity middleware, job pipeline (create → generate → download),
+      vendor wallet/ledger/payouts, admin payout decisions, Razorpay order+verify
+- [x] Rust pdf-service: real PDF/DOCX/PNG/JPEG rendering (`rust-pdf/`), Rust-first
+      backend integration with mock fallback
+- [x] Frontend: schema-driven payload forms (+ JSON mode), Razorpay Checkout flow,
+      admin stats cards, pricing editor, vendor commission management
+- [x] Security: helmet, rate limiting, CORS origin lock
 - [x] Postman test flows documented above
 
-**Pending**
-- [ ] Rust PDF service (replaces `services/generator.js` internals; same interface)
-- [ ] Customer payment gateway (Razorpay/Stripe) — `payment_status` column ready
-- [ ] Schema-driven payload forms (generate inputs from `templates.schema_definition`)
-- [ ] Admin: pricing editor, vendor commission management, revenue stats
-- [ ] Auth hardening: refresh-token rotation, rate limiting on the backend
+**Pending (operational, not code)**
+- [ ] Razorpay account + keys to switch from mock payments to real money
+- [ ] Template rendering fidelity: pixel-designed templates in the Rust service
+      (current: text lines + skeleton layout; `schema_definition` is plumbed through)
+- [ ] Production deployment: build frontend, run backend + rust-pdf as services,
+      set CORS_ORIGIN, HTTPS, Supabase redirect URLs
+- [ ] Auth hardening extras: Supabase MFA/phone, webhook signature rotation

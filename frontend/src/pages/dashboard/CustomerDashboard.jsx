@@ -2,14 +2,10 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../supabaseClient';
 import { apiFetch } from '../../lib/api';
+import { sampleFromSchema } from '../../lib/payload';
+import { payForJob } from '../../lib/razorpay';
 import JobList from '../../components/JobList';
-
-const SAMPLE_PAYLOAD = `{
-  "invoice_number": "INV-001",
-  "customer_name": "Acme Corp",
-  "amount": 5000,
-  "notes": "Generated from the customer dashboard"
-}`;
+import PayloadForm from '../../components/PayloadForm';
 
 export default function CustomerDashboard() {
   const { user, signOut } = useAuth();
@@ -18,7 +14,9 @@ export default function CustomerDashboard() {
   const [jobs, setJobs] = useState([]);
   const [templateId, setTemplateId] = useState('');
   const [format, setFormat] = useState('PDF');
-  const [payloadText, setPayloadText] = useState(SAMPLE_PAYLOAD);
+  const [payload, setPayload] = useState({});
+  const [jsonMode, setJsonMode] = useState(false);
+  const [jsonText, setJsonText] = useState('');
   const [busy, setBusy] = useState(false);
   const [busyJobId, setBusyJobId] = useState(null);
   const [error, setError] = useState('');
@@ -35,11 +33,14 @@ export default function CustomerDashboard() {
   useEffect(() => {
     supabase
       .from('templates')
-      .select('id, name')
+      .select('*')
       .eq('is_active', true)
       .then(({ data }) => {
         setTemplates(data ?? []);
-        if (data?.[0]) setTemplateId(data[0].id);
+        if (data?.[0]) {
+          setTemplateId(data[0].id);
+          setPayload(sampleFromSchema(data[0].schema_definition));
+        }
       });
     supabase
       .from('pricing_rules')
@@ -49,6 +50,15 @@ export default function CustomerDashboard() {
   }, []);
 
   const priceOf = (f) => pricing.find((p) => p.format === f);
+  const activeTemplate = templates.find((t) => t.id === templateId);
+
+  const onTemplateChange = (id) => {
+    setTemplateId(id);
+    const t = templates.find((x) => x.id === id);
+    const sample = sampleFromSchema(t?.schema_definition);
+    setPayload(sample);
+    setJsonText(JSON.stringify(sample, null, 2));
+  };
 
   const createJob = async (e) => {
     e.preventDefault();
@@ -56,17 +66,19 @@ export default function CustomerDashboard() {
     setNotice('');
     setBusy(true);
     try {
-      let payload;
-      try {
-        payload = JSON.parse(payloadText);
-      } catch {
-        throw new Error('Payload must be valid JSON');
+      let finalPayload = payload;
+      if (jsonMode) {
+        try {
+          finalPayload = JSON.parse(jsonText);
+        } catch {
+          throw new Error('Payload must be valid JSON');
+        }
       }
       const { job } = await apiFetch('/api/jobs', {
         method: 'POST',
-        body: JSON.stringify({ template_id: templateId, requested_format: format, payload }),
+        body: JSON.stringify({ template_id: templateId, requested_format: format, payload: finalPayload }),
       });
-      setNotice(`Job created — charged ₹${job.total_charged} (payment: ${job.payment_status}). Now hit Generate.`);
+      setNotice(`Job created — charged ₹${job.total_charged} (payment: ${job.payment_status}).`);
       await loadJobs();
     } catch (err) {
       setError(err.message);
@@ -80,6 +92,26 @@ export default function CustomerDashboard() {
     setBusyJobId(id);
     try {
       await apiFetch(`/api/jobs/${id}/generate`, { method: 'POST' });
+      await loadJobs();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  // Paywall-aware: pay via Razorpay when configured, otherwise generate
+  // directly (mock mode, jobs are auto-PAID).
+  const payAndGenerate = async (job) => {
+    setError('');
+    setBusyJobId(job.id);
+    try {
+      try {
+        await payForJob(job);
+      } catch (err) {
+        if (!/not configured/i.test(err.message)) throw err;
+      }
+      await apiFetch(`/api/jobs/${job.id}/generate`, { method: 'POST' });
       await loadJobs();
     } catch (err) {
       setError(err.message);
@@ -107,7 +139,19 @@ export default function CustomerDashboard() {
       <p className="text-gray-600 text-sm">Signed in as {user?.email}</p>
 
       <form onSubmit={createJob} className="mt-6 p-4 border rounded bg-gray-50 space-y-4">
-        <h2 className="font-semibold">New document</h2>
+        <div className="flex items-center justify-between">
+          <h2 className="font-semibold">New document</h2>
+          <label className="text-sm text-gray-600 flex items-center gap-2">
+            <input type="checkbox" checked={jsonMode} onChange={(e) => {
+              if (e.target.checked) setJsonText(JSON.stringify(payload, null, 2));
+              else {
+                try { setPayload(JSON.parse(jsonText || '{}')); } catch { /* stay in json mode until valid */ setJsonText(jsonText); }
+              }
+              setJsonMode(e.target.checked);
+            }} />
+            Edit as JSON
+          </label>
+        </div>
         {error && <p className="text-red-600 text-sm">{error}</p>}
         {notice && <p className="text-green-700 text-sm">{notice}</p>}
 
@@ -116,7 +160,7 @@ export default function CustomerDashboard() {
             <label className="block text-sm font-medium">Template</label>
             <select
               value={templateId}
-              onChange={(e) => setTemplateId(e.target.value)}
+              onChange={(e) => onTemplateChange(e.target.value)}
               className="w-full p-2 border rounded bg-white"
             >
               {templates.map((t) => (
@@ -149,19 +193,29 @@ export default function CustomerDashboard() {
           </div>
         </div>
 
-        <div>
-          <label className="block text-sm font-medium">Payload (JSON)</label>
-          <textarea
-            value={payloadText}
-            onChange={(e) => setPayloadText(e.target.value)}
-            rows={7}
-            className="w-full p-2 border rounded font-mono text-xs"
-          />
-        </div>
+        {jsonMode ? (
+          <div>
+            <label className="block text-sm font-medium">Payload (JSON)</label>
+            <textarea
+              value={jsonText}
+              onChange={(e) => setJsonText(e.target.value)}
+              rows={7}
+              className="w-full p-2 border rounded font-mono text-xs"
+            />
+          </div>
+        ) : (
+          <PayloadForm schema={activeTemplate?.schema_definition} value={payload} onChange={setPayload} />
+        )}
       </form>
 
       <h2 className="font-semibold mt-8">My documents</h2>
-      <JobList jobs={jobs} onGenerate={generate} onDownload={download} busyId={busyJobId} />
+      <JobList
+        jobs={jobs}
+        onGenerate={generate}
+        onDownload={download}
+        onPay={payAndGenerate}
+        busyId={busyJobId}
+      />
     </div>
   );
 }

@@ -5,7 +5,7 @@ const STATUS_STYLES = {
   FAILED: 'bg-red-100 text-red-800',
 };
 
-export default function JobList({ jobs, onGenerate, onDownload, busyId, showCut = false }) {
+export default function JobList({ jobs, onGenerate, onDownload, onPay, busyId, showCut = false }) {
   if (!jobs.length) {
     return <p className="text-gray-500 text-sm mt-4">No documents yet — create your first one above.</p>;
   }
@@ -37,14 +37,24 @@ export default function JobList({ jobs, onGenerate, onDownload, busyId, showCut 
               </span>
             </td>
             <td className="p-2 space-x-3">
-              {['PENDING', 'FAILED'].includes(job.status) && (
+              {job.payment_status === 'PENDING' && onPay ? (
                 <button
-                  onClick={() => onGenerate(job.id)}
+                  onClick={() => onPay(job)}
                   disabled={busyId === job.id}
                   className="text-blue-600 underline disabled:opacity-50"
                 >
-                  {busyId === job.id ? 'Generating…' : job.status === 'FAILED' ? 'Retry' : 'Generate'}
+                  {busyId === job.id ? 'Processing…' : `Pay ₹${job.total_charged} & Generate`}
                 </button>
+              ) : (
+                ['PENDING', 'FAILED'].includes(job.status) && (
+                  <button
+                    onClick={() => onGenerate(job.id)}
+                    disabled={busyId === job.id}
+                    className="text-blue-600 underline disabled:opacity-50"
+                  >
+                    {busyId === job.id ? 'Generating…' : job.status === 'FAILED' ? 'Retry' : 'Generate'}
+                  </button>
+                )
               )}
               {job.status === 'COMPLETED' && (
                 <button onClick={() => onDownload(job.id)} className="text-blue-600 underline">
